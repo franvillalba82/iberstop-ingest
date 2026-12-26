@@ -1,0 +1,76 @@
+# This repository is public. Keep these rules:
+#  - Only `schedule` and `workflow_dispatch`: never `pull_request` or `pull_request_target`,
+#    which would run code from strangers next to the secret.
+#  - The only credential is INGEST_API_SECRET, which can write price data and nothing else.
+#  - Actions are pinned to a commit.
+name: ingest
+
+on:
+  schedule:
+    - cron: '7 7-23/2 * * *' # prices, markets and alerts
+      timezone: 'Europe/Madrid'
+    - cron: '30 4 * * *' # Spanish chargers (DGT)
+      timezone: 'Europe/Madrid'
+    - cron: '0 5 * * 0' # Portuguese chargers (MOBI.E)
+      timezone: 'Europe/Madrid'
+    - cron: '37 7-21/2 * * *' # Portuguese availability, and one last run at 23:00
+      timezone: 'Europe/Madrid'
+    - cron: '0 23 * * *'
+      timezone: 'Europe/Madrid'
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Feed to load
+        type: choice
+        required: true
+        options: [prices, ev-es, ev-pt, ev-status]
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      job: ${{ steps.pick.outputs.job }}
+    steps:
+      - id: pick
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT: ${{ inputs.job }}
+        run: |
+          case "$SCHEDULE" in
+            '7 7-23/2 * * *') job=prices ;;
+            '30 4 * * *') job=ev-es ;;
+            '0 5 * * 0') job=ev-pt ;;
+            '37 7-21/2 * * *' | '0 23 * * *') job=ev-status ;;
+            '') job="$INPUT" ;;
+            *) echo "Unknown schedule" >&2; exit 1 ;;
+          esac
+          echo "job=$job" >> "$GITHUB_OUTPUT"
+
+  ingest:
+    needs: select
+    name: ${{ needs.select.outputs.job }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One run of each feed at a time; a new one waits instead of cutting a batch in half.
+    concurrency:
+      group: ingest-${{ needs.select.outputs.job }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run ingest -- "$JOB"
+        env:
+          JOB: ${{ needs.select.outputs.job }}
+          INGEST_API_URL: ${{ secrets.API_BASE_URL }}
+          INGEST_API_SECRET: ${{ secrets.INGEST_API_SECRET }}
+          NODE_OPTIONS: --max-old-space-size=6144
