@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from './client.ts';
 import { fetchDgeg } from './vendor/api/ingest/dgeg.ts';
+import { METEOALARM_FEEDS, parseWarnings } from './vendor/api/ingest/meteoalarm.ts';
 import { parseSites } from './vendor/api/ingest/ev/sites.ts';
 import { parseStatus } from './vendor/api/ingest/ev/status.ts';
 import { fetchMarkets } from './vendor/api/ingest/marketSources.ts';
@@ -104,3 +105,19 @@ export async function evStatus(api: Client, { open = download, minimum }: Option
   }
   console.log('ev-status', JSON.stringify(await api.post('ev-status', { batchId, step: 'end' })));
 }
+
+/** Official weather warnings. Each country on its own: one failing leaves the other's in place. */
+export const warnings = (api: Client, { open = download }: Options = {}) =>
+  all(
+    Object.fromEntries(
+      (['ES', 'PT'] as const).map((country) => [
+        `warnings-${country.toLowerCase()}`,
+        async () => {
+          const chunksRead: Uint8Array[] = [];
+          for await (const chunk of await open(METEOALARM_FEEDS[country])) chunksRead.push(chunk);
+          const alerts = parseWarnings(JSON.parse(Buffer.concat(chunksRead).toString('utf8')), country);
+          return api.post('weather-alerts', { country, alerts });
+        },
+      ]),
+    ),
+  );

@@ -43,6 +43,8 @@ export interface StationSummary {
   lat: number;
   lng: number;
   priceMilli: number;
+  /** Opening hours as the source writes them. */
+  schedule: string | null;
   is24h: boolean | null;
   margin: Margin | null;
   saleType: SaleType;

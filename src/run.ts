@@ -1,10 +1,10 @@
 /**
- * npm run ingest -- <prices|ev-es|ev-pt|ev-status> [--file <downloaded copy>]
+ * npm run ingest -- <prices|ev-es|ev-pt|ev-status|warnings> [--file <downloaded copy>]
  * Needs INGEST_API_URL and INGEST_API_SECRET.
  */
 import { createReadStream } from 'node:fs';
 import { createClient } from './client.ts';
-import { evStatic, evStatus, prices, type Options } from './jobs.ts';
+import { evStatic, evStatus, prices, warnings, type Options } from './jobs.ts';
 
 const [job = '', flag, file] = process.argv.slice(2);
 const api = createClient();
@@ -15,6 +15,7 @@ const JOBS: Record<string, () => Promise<unknown>> = {
   'ev-es': () => evStatic(api, 'ES', options),
   'ev-pt': () => evStatic(api, 'PT', options),
   'ev-status': () => evStatus(api, options),
+  warnings: () => warnings(api),
 };
 
 const run = JOBS[job];
