@@ -19,13 +19,25 @@ export interface Options {
   minimum?: number;
 }
 
-async function download(url: string): Promise<AsyncIterable<Uint8Array>> {
-  const response = await fetch(url, {
-    headers: { 'User-Agent': 'iberstop' },
-    signal: AbortSignal.timeout(15 * 60_000),
-  });
-  if (!response.ok || !response.body) throw new Error(`${new URL(url).host}: HTTP ${response.status}`);
-  return response.body as unknown as AsyncIterable<Uint8Array>;
+/** The sources fail now and then, in their DNS or with a 500: waits before each new attempt. */
+const PAUSES_S = [5, 20, 60, 120];
+
+export async function download(url: string, pauses = PAUSES_S): Promise<AsyncIterable<Uint8Array>> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { 'User-Agent': 'iberstop' },
+        signal: AbortSignal.timeout(15 * 60_000),
+      });
+      if (!response.ok || !response.body) throw new Error(`${new URL(url).host}: HTTP ${response.status}`);
+      return response.body as unknown as AsyncIterable<Uint8Array>;
+    } catch (error) {
+      const pause = pauses[attempt];
+      if (pause === undefined) throw error;
+      console.warn(`${new URL(url).host}: attempt ${attempt + 1} failed, trying again in ${pause} s`);
+      await new Promise((resolve) => setTimeout(resolve, pause * 1000));
+    }
+  }
 }
 
 export function chunks<T>(rows: T[], size: number): T[][] {
