@@ -68,6 +68,18 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      # The runners' own DNS often cannot resolve MOBI.E. HTTPS still checks the certificate.
+      - name: Resolve MOBI.E through a public DNS
+        if: needs.select.outputs.job == 'ev-pt' || needs.select.outputs.job == 'ev-status'
+        run: |
+          for server in 1.1.1.1 8.8.8.8; do
+            ip=$(dig +short +time=5 +tries=3 "@$server" pgm.mobie.pt A | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$' || true)
+            if [ -n "$ip" ]; then
+              echo "$ip pgm.mobie.pt" | sudo tee -a /etc/hosts
+              exit 0
+            fi
+          done
+          echo "Neither public DNS answered; trying with the runner's own" >&2
       - run: npm run ingest -- "$JOB"
         env:
           JOB: ${{ needs.select.outputs.job }}
