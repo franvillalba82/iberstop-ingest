@@ -11,6 +11,9 @@ Repository secrets:
 
 Run one job by hand: `npm run ingest -- prices|ev-es|ev-pt|ev-status [--file <copy>]`.
 
+Only the chargers run on a schedule. Prices, markets and weather warnings are loaded by the
+API itself; `prices` and `warnings` remain available as manual runs.
+
 `src/vendor/` is generated from the private repository; do not edit it here.
 
 GitHub disables scheduled workflows in a public repository after 60 days without commits.

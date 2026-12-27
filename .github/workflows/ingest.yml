@@ -7,8 +7,6 @@ name: ingest
 
 on:
   schedule:
-    - cron: '7 7-23/2 * * *' # prices, markets and alerts
-      timezone: 'Europe/Madrid'
     - cron: '30 4 * * *' # Spanish chargers (DGT)
       timezone: 'Europe/Madrid'
     - cron: '0 5 * * 0' # Portuguese chargers (MOBI.E)
@@ -17,7 +15,7 @@ on:
       timezone: 'Europe/Madrid'
     - cron: '0 23 * * *'
       timezone: 'Europe/Madrid'
-    - cron: '52 * * * *' # official weather warnings
+  # Prices, markets and weather warnings are loaded by the Worker; they can still be sent from here by hand.
   workflow_dispatch:
     inputs:
       job:
@@ -42,11 +40,9 @@ jobs:
           INPUT: ${{ inputs.job }}
         run: |
           case "$SCHEDULE" in
-            '7 7-23/2 * * *') job=prices ;;
             '30 4 * * *') job=ev-es ;;
             '0 5 * * 0') job=ev-pt ;;
             '37 7-21/2 * * *' | '0 23 * * *') job=ev-status ;;
-            '52 * * * *') job=warnings ;;
             '') job="$INPUT" ;;
             *) echo "Unknown schedule" >&2; exit 1 ;;
           esac
