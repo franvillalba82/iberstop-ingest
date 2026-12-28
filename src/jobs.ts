@@ -41,6 +41,22 @@ export async function download(url: string, pauses = PAUSES_S): Promise<AsyncIte
   }
 }
 
+/** MOBI.E sometimes cuts a file short while answering 200: it only shows on reading it, so it is asked again. */
+const REREAD_PAUSES_S = [30, 90];
+
+export async function readFeed<T>(read: () => Promise<T>, pauses = REREAD_PAUSES_S): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      const pause = pauses[attempt];
+      if (pause === undefined) throw error;
+      console.warn(`Unreadable file, downloading it again in ${pause} s: ${error instanceof Error ? error.message : String(error)}`);
+      await new Promise((resolve) => setTimeout(resolve, pause * 1000));
+    }
+  }
+}
+
 export function chunks<T>(rows: T[], size: number): T[][] {
   return Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size));
 }
@@ -83,8 +99,11 @@ export const prices = (api: Client) =>
 
 export async function evStatic(api: Client, country: Country, { open = download, minimum }: Options = {}) {
   const feed = FEEDS[country === 'ES' ? 'es' : 'pt'];
-  const sites = await parseSites(await open(feed.url), country);
-  if (sites.length < (minimum ?? feed.min)) throw new Error(`The ${country} catalogue looks incomplete: ${sites.length} sites`);
+  const sites = await readFeed(async () => {
+    const found = await parseSites(await open(feed.url), country);
+    if (found.length < (minimum ?? feed.min)) throw new Error(`The ${country} catalogue looks incomplete: ${found.length} sites`);
+    return found;
+  });
   const batch = { batchId: randomUUID(), country };
   await api.post('ev-static', { ...batch, step: 'begin', ids: sites.map((s) => s.id) });
   for (const part of chunks(sites, 200)) await api.post('ev-static', { ...batch, step: 'chunk', sites: part });
@@ -93,10 +112,13 @@ export async function evStatic(api: Client, country: Country, { open = download,
 }
 
 export async function evStatus(api: Client, { open = download, minimum }: Options = {}) {
-  const status = await parseStatus(await open(FEEDS.status.url));
-  if (status.sites.size < (minimum ?? FEEDS.status.min)) {
-    throw new Error(`The status feed looks incomplete: ${status.sites.size} sites`);
-  }
+  const status = await readFeed(async () => {
+    const found = await parseStatus(await open(FEEDS.status.url));
+    if (found.sites.size < (minimum ?? FEEDS.status.min)) {
+      throw new Error(`The status feed looks incomplete: ${found.sites.size} sites`);
+    }
+    return found;
+  });
   const batchId = randomUUID();
   await api.post('ev-status', { batchId, step: 'begin', publicationAt: status.publicationAt, ids: [...status.sites.keys()] });
   for (const part of chunks([...status.sites], 800)) {
