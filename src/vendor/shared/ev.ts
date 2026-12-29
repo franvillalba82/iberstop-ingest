@@ -1,5 +1,6 @@
 // Copied by `npm run ingest-public:sync`. Do not edit here.
 import { EV_OPERATORS, OTHER_EV_OPERATOR_ID } from './evOperators.ts';
+import type { NearbyPlace } from './nearby.ts';
 import type { Country } from './types.ts';
 
 export const CONNECTOR_TYPES = ['ccs2', 'type2', 'chademo', 'schuko', 'other'] as const;
@@ -53,10 +54,13 @@ export interface EvStationSummary {
   /** What else is charged, or the whole tariff when there is no price per kWh. */
   priceNote: string | null;
   connectorTypes: ConnectorType[];
+  /** What there is to eat or shop nearby, for `serviceKinds`. Absent when nothing is known. */
+  services?: number;
 }
 
 export interface EvStationDetail extends EvStationSummary {
   hours: string | null;
+  nearby: NearbyPlace[];
   points: (EvPoint & { status: EvPointStatus })[];
 }
 

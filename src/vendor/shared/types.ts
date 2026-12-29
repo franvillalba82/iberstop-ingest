@@ -51,5 +51,7 @@ export interface StationSummary {
   /** A charging site lies within 100 m. */
   hasEvCharger: boolean;
   evMaxKw: number | null;
+  /** What there is to eat or shop nearby, for `serviceKinds`. Absent when nothing is known. */
+  services?: number;
   distanceKm?: number;
 }

@@ -1,7 +1,8 @@
 # This repository is public. Keep these rules:
 #  - Only `schedule` and `workflow_dispatch`: never `pull_request` or `pull_request_target`,
 #    which would run code from strangers next to the secret.
-#  - The only credential is INGEST_API_SECRET, which can write price data and nothing else.
+#  - The only credential is INGEST_API_SECRET, which can write public station data and nothing else.
+#  - Only `publish-nearby` can write here, to publish that result, and it holds no secret of ours.
 #  - Actions are pinned to a commit.
 name: ingest
 
@@ -15,6 +16,8 @@ on:
       timezone: 'Europe/Madrid'
     - cron: '0 23 * * *'
       timezone: 'Europe/Madrid'
+    - cron: '0 3 2 * *' # Places to eat or shop near the stations (OpenStreetMap)
+      timezone: 'Europe/Madrid'
   # Prices, markets and weather warnings are loaded by the Worker; they can still be sent from here by hand.
   workflow_dispatch:
     inputs:
@@ -22,7 +25,7 @@ on:
         description: Feed to load
         type: choice
         required: true
-        options: [prices, ev-es, ev-pt, ev-status, warnings]
+        options: [prices, ev-es, ev-pt, ev-status, warnings, nearby]
 
 permissions:
   contents: read
@@ -43,6 +46,7 @@ jobs:
             '30 4 * * *') job=ev-es ;;
             '0 5 * * 0') job=ev-pt ;;
             '37 7-21/2 * * *' | '0 23 * * *') job=ev-status ;;
+            '0 3 2 * *') job=nearby ;;
             '') job="$INPUT" ;;
             *) echo "Unknown schedule" >&2; exit 1 ;;
           esac
@@ -50,6 +54,7 @@ jobs:
 
   ingest:
     needs: select
+    if: needs.select.outputs.job != 'nearby'
     name: ${{ needs.select.outputs.job }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -84,3 +89,63 @@ jobs:
           INGEST_API_URL: ${{ secrets.API_BASE_URL }}
           INGEST_API_SECRET: ${{ secrets.INGEST_API_SECRET }}
           NODE_OPTIONS: --max-old-space-size=6144
+
+  nearby:
+    needs: select
+    if: needs.select.outputs.job == 'nearby'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: ingest-nearby
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Install the OpenStreetMap reader
+        run: |
+          python3 -m venv "$RUNNER_TEMP/osm"
+          "$RUNNER_TEMP/osm/bin/pip" install --no-deps --only-binary :all: --require-hashes -r requirements.txt
+      # Portugal brings Azores and Madeira; the Canaries come apart from Spain.
+      - name: Download and reduce the map
+        run: |
+          for area in europe/spain africa/canary-islands europe/portugal; do
+            name=$(basename "$area")
+            curl -fsSL --retry 5 --retry-all-errors -A iberstop -o "$name.osm.pbf" "https://download.geofabrik.de/$area-latest.osm.pbf"
+            "$RUNNER_TEMP/osm/bin/python" osm_extract.py "$name.osm.pbf" "$name.jsonl"
+            rm "$name.osm.pbf"
+          done
+      - run: npm run ingest -- nearby spain.jsonl canary-islands.jsonl portugal.jsonl
+        env:
+          INGEST_API_URL: ${{ secrets.API_BASE_URL }}
+          INGEST_API_SECRET: ${{ secrets.INGEST_API_SECRET }}
+          NODE_OPTIONS: --max-old-space-size=6144
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: osm-nearby
+          path: nearby.jsonl
+          retention-days: 7
+
+  # The ODbL asks to offer the database derived from the map.
+  publish-nearby:
+    needs: nearby
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: osm-nearby
+      - run: |
+          gh release view osm-nearby > /dev/null 2>&1 ||
+            gh release create osm-nearby --title 'Places near the stations' --notes 'Derived from OpenStreetMap, © OpenStreetMap contributors. Available under the Open Database License (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/'
+          gh release upload osm-nearby nearby.jsonl --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

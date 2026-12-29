@@ -6,7 +6,7 @@ import { parseSites } from './vendor/api/ingest/ev/sites.ts';
 import { parseStatus } from './vendor/api/ingest/ev/status.ts';
 import { fetchMarkets } from './vendor/api/ingest/marketSources.ts';
 import { fetchMiteco } from './vendor/api/ingest/miteco.ts';
-import { FUELS, type Country, type FeedStation } from './vendor/shared/index.ts';
+import { FUELS, nearbyIndex, type Country, type FeedStation, type OsmFeature } from './vendor/shared/index.ts';
 
 const FEEDS = {
   es: { url: 'https://nap.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml', min: 5_000 },
@@ -143,3 +143,32 @@ export const warnings = (api: Client, { open = download }: Options = {}) =>
       ]),
     ),
   );
+
+/** Fewer features than this in both countries means a broken extract. */
+const MIN_FEATURES = 320_000;
+
+export interface NearbyOptions {
+  /** The features written by osm_extract.py, one per line. */
+  lines: () => AsyncIterable<string>;
+  save?: (text: string) => unknown;
+  minimum?: number;
+}
+
+/** What there is to eat or shop around each station. Those with nothing are sent too, to forget what has closed. */
+export async function nearby(api: Client, { lines, save, minimum = MIN_FEATURES }: NearbyOptions) {
+  const features: OsmFeature[] = [];
+  for await (const line of lines()) if (line) features.push(JSON.parse(line) as OsmFeature);
+  if (features.length < minimum) throw new Error(`The map looks incomplete: ${features.length} features`);
+  const placesAt = nearbyIndex(features);
+  const targets = await api.get<[string, number, number][]>('nearby/sites');
+  const sites = targets.map(([id, lat, lng]) => ({ id, places: placesAt({ lat, lng }) }));
+  const found = sites.filter((s) => s.places.length > 0);
+  save?.(found.map((s) => `${JSON.stringify(s)}\n`).join(''));
+
+  const parts = chunks(sites, 1000);
+  let changes = 0;
+  for (const [i, part] of parts.entries()) {
+    changes += (await api.post<{ changes: number }>('nearby', { sites: part, last: i === parts.length - 1 })).changes;
+  }
+  console.log('nearby', JSON.stringify({ features: features.length, stations: sites.length, withPlaces: found.length, changes }));
+}
