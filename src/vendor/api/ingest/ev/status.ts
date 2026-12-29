@@ -32,8 +32,12 @@ function pointPrice(point: XmlNode): PointPrice | null {
     else if (kind === 'pricePerChargingTime') price.perMinute = value;
     else if (kind === 'flatRate') price.flat = value;
   }
-  return price.kwh > 0 ? price : null;
+  return price.kwh > 0 || price.perMinute > 0 || price.flat > 0 ? price : null;
 }
+
+/** A price per kWh says the most; between tariffs without one, the cheaper minute. */
+const compare = (a: PointPrice, b: PointPrice) =>
+  Number(b.kwh > 0) - Number(a.kwh > 0) || a.kwh - b.kwh || a.perMinute - b.perMinute || a.flat - b.flat;
 
 const euros = (value: number) => value.toFixed(2).replace('.', ',');
 
@@ -42,7 +46,9 @@ function priceNote(price: PointPrice): string | null {
     price.perMinute > 0 ? `${euros(price.perMinute)} €/min` : null,
     price.flat > 0 ? `${euros(price.flat)} € por sesión` : null,
   ].filter(Boolean);
-  return extras.length > 0 ? `Más ${extras.join(' y ')}` : null;
+  if (extras.length === 0) return null;
+  // Without a price per kWh these are the whole tariff, not something on top.
+  return price.kwh > 0 ? `Más ${extras.join(' y ')}` : extras.join(' y ');
 }
 
 export function toSiteStatus(node: XmlNode): EvSiteStatus {
@@ -54,12 +60,12 @@ export function toSiteStatus(node: XmlNode): EvSiteStatus {
       if (!ref) continue;
       points[ref] = pointStatus(textOf(child(point, 'status')));
       const price = pointPrice(point);
-      if (price && (!best || price.kwh < best.kwh)) best = price;
+      if (price && (!best || compare(price, best) < 0)) best = price;
     }
   }
   return {
     points,
-    priceKwhMilli: best ? Math.round(best.kwh * 1000) : null,
+    priceKwhMilli: best && best.kwh > 0 ? Math.round(best.kwh * 1000) : null,
     priceNote: best ? priceNote(best) : null,
   };
 }
