@@ -1,0 +1,42 @@
+# Fails, and so GitHub writes to the owner, when the service stops answering or its data goes stale.
+# This repository is public: only `schedule` and `workflow_dispatch`, and no secret is printed.
+name: watch
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      alarm:
+        description: Fail on purpose, to check that the warning arrives
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Look at the service
+        env:
+          API: ${{ secrets.API_BASE_URL }}
+          WEB: https://iberstop.com/
+          ALARM: ${{ inputs.alarm }}
+        run: |
+          failed=0
+          look() {
+            # $1 name, $2 address. Retries so that a blink is not an alarm.
+            if ! curl -fsS --retry 4 --retry-all-errors --retry-delay "${RETRY_DELAY:-60}" --max-time 30 -o /dev/null "$2"; then
+              echo "::error::$1 is not well"
+              failed=1
+            fi
+          }
+          look API "$API/v1/health"
+          look Web "$WEB"
+          if [ "$ALARM" = "true" ]; then
+            echo "::error::Alarm asked for on purpose"
+            failed=1
+          fi
+          exit $failed
